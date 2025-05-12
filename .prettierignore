@@ -1,0 +1,16 @@
+### NuxtJS template
+# Generated dirs
+dist
+.nuxt
+.nuxt-*
+.output
+.gen
+.claude/**
+public
+
+# Node dependencies
+node_modules
+
+# System files
+*.log
+

@@ -1,0 +1,51 @@
+import { generateSpec } from 'har-to-openapi'
+import { z } from 'zod'
+
+const configSchema = z.object({
+  forceAllRequestsInSameSpec: z.boolean().optional(),
+  addServersToPaths: z.boolean().optional(),
+  guessAuthenticationHeaders: z.boolean().optional(),
+  ignoreBodiesForStatusCodes: z.array(z.number()).optional(),
+  relaxedMethods: z.boolean().optional(),
+  relaxedContentTypeJsonParse: z.boolean().optional(),
+  filterStandardHeaders: z.boolean().optional(),
+  logErrors: z.boolean().optional(),
+  attemptToParameterizeUrl: z.boolean().optional(),
+  dropPathsWithoutSuccessfulResponse: z.boolean().optional(),
+  securityHeaders: z.boolean().optional(),
+})
+const harSchema = z.object({
+  log: z.array(z.object({})).optional(),
+  pages: z.array(z.object({})).optional(),
+  entries: z.array(z.object({})).optional(),
+})
+
+const HarToOpenApiSchema = z.object({
+  config: configSchema,
+  har: harSchema,
+})
+
+export default defineEventHandler(async (event) => {
+  const bodyResult = await readValidatedBody(
+    event,
+    HarToOpenApiSchema.safeParse
+  )
+  if (!bodyResult.success) {
+    return {
+      success: false,
+      error: bodyResult.error,
+      data: null,
+    }
+  }
+  const { config, har } = bodyResult.data
+  const openapi = await generateSpec(har, config)
+  const { spec, yamlSpec } = openapi
+  return {
+    success: true,
+    error: null,
+    data: {
+      spec,
+      yamlSpec,
+    },
+  }
+})
