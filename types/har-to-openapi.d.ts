@@ -19,8 +19,5 @@ declare module 'har-to-openapi' {
     dropPathsWithoutSuccessfulResponse?: boolean
   }
 
-  export function convertHarToOpenApi(
-    harData: any,
-    config?: HarToOpenApiConfig
-  ): Promise<any>
+  export function convertHarToOpenApi(harData: any, config?: HarToOpenApiConfig): Promise<any>
 }

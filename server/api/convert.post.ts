@@ -12,12 +12,15 @@ const configSchema = z.object({
   logErrors: z.boolean().optional(),
   attemptToParameterizeUrl: z.boolean().optional(),
   dropPathsWithoutSuccessfulResponse: z.boolean().optional(),
-  securityHeaders: z.boolean().optional(),
+  securityHeaders: z.array(z.string()).optional(),
 })
 const harSchema = z.object({
-  log: z.array(z.object({})).optional(),
-  pages: z.array(z.object({})).optional(),
-  entries: z.array(z.object({})).optional(),
+  log: z
+    .object({
+      entries: z.array(z.any()).optional(),
+      pages: z.array(z.any()).optional(),
+    })
+    .optional(),
 })
 
 const HarToOpenApiSchema = z.object({
@@ -26,10 +29,7 @@ const HarToOpenApiSchema = z.object({
 })
 
 export default defineEventHandler(async (event) => {
-  const bodyResult = await readValidatedBody(
-    event,
-    HarToOpenApiSchema.safeParse
-  )
+  const bodyResult = await readValidatedBody(event, HarToOpenApiSchema.safeParse)
   if (!bodyResult.success) {
     return {
       success: false,

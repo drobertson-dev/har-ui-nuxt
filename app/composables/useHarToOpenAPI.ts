@@ -1,6 +1,3 @@
-import type { Ref } from 'vue'
-import { navigateTo } from '#app'
-
 /**
  * Full set of har-to-openapi options.
  * Adjust types if you add more options.
@@ -16,7 +13,7 @@ interface HarToOpenApiOptions {
   logErrors: boolean
   attemptToParameterizeUrl: boolean
   dropPathsWithoutSuccessfulResponse: boolean
-  securityHeaders: boolean
+  securityHeaders: string[]
 }
 
 /** Incoming overrides and callbacks */
@@ -26,6 +23,30 @@ export interface UseHarOptions {
   onResult?: (openapi: string) => void
   onError?: (error: Error) => void
 }
+
+export const useHarState = () =>
+  useState('harState', () => ({
+    file: null as File | null,
+    loading: false,
+    error: null as Error | null,
+    result: null as { [x: string]: never } | null,
+    step: 'upload' as 'upload' | 'config' | 'results',
+  }))
+
+export const useHarConfig = () =>
+  useState('harConfig', () => ({
+    forceAllRequestsInSameSpec: true,
+    addServersToPaths: true,
+    guessAuthenticationHeaders: true,
+    ignoreBodiesForStatusCodes: [204, 304],
+    relaxedMethods: false,
+    relaxedContentTypeJsonParse: true,
+    filterStandardHeaders: true,
+    logErrors: true,
+    attemptToParameterizeUrl: true,
+    dropPathsWithoutSuccessfulResponse: false,
+    securityHeaders: [],
+  }))
 
 /**
  * Composable to handle the entire flow of:
@@ -56,10 +77,7 @@ export interface UseHarOptions {
  * - `copyResult`: Copy the OpenAPI spec to the clipboard
  * - `downloadResult`: Download the OpenAPI spec as a file
  */
-export function useHarToOpenApi(
-  endpoint: string,
-  _options: UseHarOptions = {}
-) {
+export function useHarToOpenApi(endpoint: string | (() => string), _options: UseHarOptions = {}) {
   const options = reactive({
     initialConfig: {} as Partial<HarToOpenApiOptions>,
     autoConvert: false,
@@ -68,29 +86,14 @@ export function useHarToOpenApi(
     ..._options,
   })
 
-  const defaultConfig: HarToOpenApiOptions = {
-    forceAllRequestsInSameSpec: true,
-    addServersToPaths: true,
-    guessAuthenticationHeaders: true,
-    ignoreBodiesForStatusCodes: [204, 304],
-    relaxedMethods: false,
-    relaxedContentTypeJsonParse: true,
-    filterStandardHeaders: true,
-    logErrors: true,
-    attemptToParameterizeUrl: true,
-    dropPathsWithoutSuccessfulResponse: false,
-    securityHeaders: true,
-  }
+  const harState = useHarState()
+  const harConfig = useHarConfig()
 
-  /** Reactive config object */
-  const config = reactive({ ...defaultConfig, ...options.initialConfig })
-
-  /** Core state */
-  const fileRef = ref<File | null>(null)
-  const loading = ref(false)
-  const error = ref<Error | null>(null)
-  const result = ref<{ [x: string]: never } | null>(null)
-  const step = ref<'upload' | 'config' | 'results'>('upload')
+  onMounted(() => {
+    if (Object.keys(options.initialConfig).length > 0) {
+      Object.assign(harConfig.value, options.initialConfig)
+    }
+  })
 
   /**
    * Set the HAR file to be converted. If the autoConvert option is enabled,
@@ -98,9 +101,9 @@ export function useHarToOpenApi(
    * @param file The HAR file to be converted
    */
   const setFile = (file: File) => {
-    fileRef.value = file
-    error.value = null
-    step.value = 'config'
+    harState.value.file = file
+    harState.value.error = null
+    harState.value.step = 'config'
     navigateTo('/configuration')
     if (options.autoConvert) {
       convert()
@@ -112,7 +115,7 @@ export function useHarToOpenApi(
    * @param partial Partial {@link HarToOpenApiOptions} object with the values to update.
    */
   const updateConfig = (partial: Partial<HarToOpenApiOptions>) => {
-    Object.assign(config, partial)
+    Object.assign(harConfig.value, partial)
   }
 
   /**
@@ -122,37 +125,57 @@ export function useHarToOpenApi(
    * provided.
    */
   const convert = async () => {
-    if (!fileRef.value) {
-      error.value = new Error('No HAR file provided')
+    if (!harState.value.file) {
+      harState.value.error = new Error('No HAR file provided')
       return
     }
-    loading.value = true
-    error.value = null
+    harState.value.loading = true
+    harState.value.error = null
 
     try {
-      const form = new FormData()
-      form.append('har', fileRef.value)
-      form.append('config', JSON.stringify(config))
+      // Read and parse the HAR file as JSON
+      const text = await harState.value.file.text()
+      let harJson: unknown
+      try {
+        harJson = JSON.parse(text)
+      } catch (parseErr) {
+        throw new Error('Failed to parse HAR file – please ensure it is valid JSON')
+      }
 
-      const response = await $fetch((endpoint = '/api/convert'), {
+      // Build JSON payload instead of multipart/form-data
+      const payload = {
+        har: harJson,
+        config: harConfig.value,
+      }
+
+      const response = await $fetch(typeof endpoint === 'function' ? endpoint() : endpoint, {
         method: 'POST',
-        body: form,
+        body: payload,
+        headers: {
+          'Content-Type': 'application/json',
+        },
       })
 
-      const { data, error: err, success } = response
-      if (!success && data === null) {
+      const { data, error: err, success } = response as any
+      if (!success || !data) {
         console.error('Conversion error:', err)
-        error.value = err
+        harState.value.error = err ?? new Error('Unknown conversion error')
         return
       }
-      result.value = data
-      step.value = 'results'
+      harState.value.result = data
+      harState.value.step = 'results'
+
+      // Call the onResult callback if provided
+      if (options.onResult) {
+        options.onResult(JSON.stringify(data, null, 2))
+      }
+
       await navigateTo('/results')
     } catch (err: any) {
-      error.value = err
+      harState.value.error = err
       options.onError?.(err)
     } finally {
-      loading.value = false
+      harState.value.loading = false
     }
   }
 
@@ -162,13 +185,13 @@ export function useHarToOpenApi(
    * If the current step is 'upload', navigates to the 'config' step.
    * If the current step is 'config', navigates to the 'results' step.
    */
-  const next = () => {
-    if (step.value === 'upload') {
-      step.value = 'config'
-      navigateTo('/configuration')
-    } else if (step.value === 'config') {
-      step.value = 'results'
-      navigateTo('/results')
+  const next = async () => {
+    if (harState.value.step === 'upload') {
+      harState.value.step = 'config'
+      await navigateTo('/configuration')
+    } else if (harState.value.step === 'config') {
+      harState.value.step = 'results'
+      await navigateTo('/results')
     }
   }
 
@@ -179,19 +202,17 @@ export function useHarToOpenApi(
    * If the current step is 'config', navigates to the 'upload' step.
    */
   const prev = async () => {
-    if (step.value === 'results') {
-      step.value = 'config'
+    if (harState.value.step === 'results') {
+      harState.value.step = 'config'
       await navigateTo('/configuration')
-    } else if (step.value === 'config') {
-      step.value = 'upload'
+    } else if (harState.value.step === 'config') {
+      harState.value.step = 'upload'
       await navigateTo('/')
     }
   }
 
   /** Copy result to clipboard */
-  const { text, copy, copied, isSupported } = useClipboard(
-    JSON.stringify(result.value, null, 2)
-  )
+  const { copy } = useClipboard()
 
   /**
    * Copy the OpenAPI result to the clipboard as a JSON string.
@@ -199,8 +220,8 @@ export function useHarToOpenApi(
    * @async
    */
   const copyResult = async () => {
-    if (!result.value) return
-    await copy(JSON.stringify(result.value, null, 2))
+    if (!harState.value.result) return
+    await copy(JSON.stringify(harState.value.result, null, 2))
   }
 
   /**
@@ -209,8 +230,9 @@ export function useHarToOpenApi(
    * @param {string} [filename='openapi.json'] The filename to use when downloading the file.
    */
   const downloadResult = (filename = 'openapi.json') => {
-    if (!result.value) return
-    const blob = new Blob([result.value], { type: 'application/json' })
+    if (!harState.value.result) return
+    const json = JSON.stringify(harState.value.result, null, 2)
+    const blob = new Blob([json], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
@@ -221,13 +243,15 @@ export function useHarToOpenApi(
 
   /** Public API */
   return {
-    file: readonly(fileRef) as Ref<File | null>,
-    loading: readonly(loading),
-    error: readonly(error),
-    config: readonly(config) as Readonly<HarToOpenApiOptions>,
-    result: readonly(result) as Ref<string | null>,
-    step: readonly(step),
+    // Expose the reactive state
+    file: computed(() => harState.value.file),
+    loading: computed(() => harState.value.loading),
+    error: computed(() => harState.value.error),
+    config: computed(() => harConfig.value),
+    result: computed(() => harState.value.result),
+    step: computed(() => harState.value.step),
 
+    // Methods
     setFile,
     updateConfig,
     convert,

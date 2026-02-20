@@ -1,0 +1,12 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "tabWidth": 2,
+  "semi": false,
+  "singleQuote": true,
+  "trailingComma": "es5",
+  "experimentalSortPackageJson": true,
+  "experimentalSortImports": {
+    "sortSideEffects": true
+  },
+  "ignorePatterns": ["dist", "node_modules", "coverage", ".nuxt", "public", ".output"]
+}
